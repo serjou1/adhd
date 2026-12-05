@@ -122,11 +122,70 @@ RC_BADGE = "🌐"
 CLAUDE_SESSIONS_DIR = os.path.join(os.path.expanduser("~"), ".claude", "sessions")
 
 
+CLAUDE_PROJECTS_DIR = os.path.join(os.path.expanduser("~"), ".claude", "projects")
+
+# Per-transcript scan state: path -> [offset, last_ts_ms, last_on]. The
+# transcript is read once in full, then only the bytes appended since.
+_rc_scan = {}
+_RC_ON = '"subtype":"bridge_status"'
+_RC_OFF = '"content":"Remote Control disconnected'
+
+
+def _iso_ms(ts):
+    """'2026-12-05T19:00:57.393Z' -> epoch ms, or 0."""
+    try:
+        import datetime
+        dt = datetime.datetime.strptime(ts[:23], "%Y-%m-%dT%H:%M:%S.%f")
+        return int(dt.replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    except Exception:
+        return 0
+
+
+def _last_rc_event(sid):
+    """(ts_ms, on) of the newest Remote Control connect/disconnect line in the
+    session's transcript, or (0, None) if it has none.
+
+    Connect is the `bridge_status` line ("/remote-control is active"),
+    disconnect the informational "Remote Control disconnected — …" line.
+    """
+    st = _rc_scan.get(sid)
+    if st is None:
+        import glob
+        paths = glob.glob(os.path.join(CLAUDE_PROJECTS_DIR, "*", sid + ".jsonl"))
+        if not paths:
+            return 0, None
+        st = _rc_scan[sid] = [paths[0], 0, 0, None]
+    path, off, last_ts, last_on = st
+    try:
+        with open(path, "rb") as f:
+            f.seek(off)
+            chunk = f.read()
+    except OSError:
+        return last_ts, last_on
+    cut = chunk.rfind(b"\n") + 1  # keep a half-written last line for next time
+    for raw in chunk[:cut].splitlines():
+        line = raw.decode("utf-8", "replace")
+        on = True if _RC_ON in line else False if _RC_OFF in line else None
+        if on is None:
+            continue
+        try:
+            ts = _iso_ms(json.loads(line).get("timestamp", ""))
+        except Exception:
+            continue
+        last_ts, last_on = ts, on
+    st[1:] = [off + cut, last_ts, last_on]
+    return last_ts, last_on
+
+
 def rc_session_ids():
     """Session ids that are linked to Remote Control right now.
 
-    A resumed session can leave an older file from a dead pid with the same
-    sessionId; the file with the newest updatedAt wins.
+    `bridgeSessionId` in ~/.claude/sessions/<pid>.json is set while Remote
+    Control is linked, but Claude Code does not clear it on disconnect (e.g.
+    code 4090). So a session with a bridgeSessionId still counts as off when
+    its transcript's newest connect/disconnect line, written after this
+    process started, is a disconnect. A resumed session can leave an older
+    file from a dead pid with the same sessionId; the newest updatedAt wins.
     """
     newest = {}
     try:
@@ -146,8 +205,17 @@ def rc_session_ids():
             continue
         upd = d.get("updatedAt") or 0
         if sid not in newest or upd >= newest[sid][0]:
-            newest[sid] = (upd, bool(d.get("bridgeSessionId")))
-    return {sid for sid, (_, rc) in newest.items() if rc}
+            newest[sid] = (upd, bool(d.get("bridgeSessionId")),
+                           d.get("startedAt") or 0)
+    out = set()
+    for sid, (_, linked, started) in newest.items():
+        if not linked:
+            continue
+        ts, on = _last_rc_event(sid)
+        if on is False and ts >= started:
+            continue
+        out.add(sid)
+    return out
 
 
 def _clip(s, n):
