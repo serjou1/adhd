@@ -122,9 +122,15 @@ def _clip(s, n):
     return s if len(s) <= n else s[: max(0, n - 1)].rstrip() + "…"
 
 
-def _session_label(s):
-    """Build "proj · chat title" for a session, or just "proj" if untitled."""
+def _session_label(s, rc_badge=False):
+    """Build "proj · chat title" for a session, or just "proj" if untitled.
+
+    With rc_badge, a session linked to Remote Control (hook.py sets rc) gets
+    🌐 right after the project name: "cc serjou 🌐 · title".
+    """
     proj = "%s %s" % (tool_tag(s.get("tool")), s.get("project") or "?")
+    if rc_badge and s.get("rc"):
+        proj += " " + RC_BADGE
     chat = s.get("title")
     return "%s · %s" % (proj, _clip(chat, 36)) if chat else proj
 
@@ -513,10 +519,7 @@ class AdhdMenuApp(rumps.App):
                 age = fmt_age(now - s.get("updated", now))
                 # Tag the folder with the agent (cc/cx) and, when known, the chat
                 # title (proj · title) so rows say what each session is about.
-                name = _session_label(s)
-                # 🌐 marks a session linked to Remote Control (hook.py sets rc).
-                if s.get("rc"):
-                    name = RC_BADGE + " " + name
+                name = _session_label(s, rc_badge=True)
                 title = "%s  %s — %s (%s)" % (dot, name, detail, age)
                 item = rumps.MenuItem(title, callback=self._make_focus(s))
                 items.append(item)
