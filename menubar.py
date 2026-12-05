@@ -115,6 +115,40 @@ def _osa_escape(s):
 
 RC_BADGE = "🌐"
 
+# Claude Code keeps one file per running process here, e.g. 18436.json, with
+# the live `bridgeSessionId`: a string while the session is linked to Remote
+# Control, null when it is not. It updates on /remote-control connect and
+# disconnect without firing any hook, so the menu reads it on every refresh.
+CLAUDE_SESSIONS_DIR = os.path.join(os.path.expanduser("~"), ".claude", "sessions")
+
+
+def rc_session_ids():
+    """Session ids that are linked to Remote Control right now.
+
+    A resumed session can leave an older file from a dead pid with the same
+    sessionId; the file with the newest updatedAt wins.
+    """
+    newest = {}
+    try:
+        names = os.listdir(CLAUDE_SESSIONS_DIR)
+    except OSError:
+        return set()
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(CLAUDE_SESSIONS_DIR, name)) as f:
+                d = json.load(f)
+        except Exception:
+            continue
+        sid = d.get("sessionId")
+        if not sid:
+            continue
+        upd = d.get("updatedAt") or 0
+        if sid not in newest or upd >= newest[sid][0]:
+            newest[sid] = (upd, bool(d.get("bridgeSessionId")))
+    return {sid for sid, (_, rc) in newest.items() if rc}
+
 
 def _clip(s, n):
     """Trim `s` to at most `n` chars, ending in an ellipsis when shortened."""
@@ -125,7 +159,7 @@ def _clip(s, n):
 def _session_label(s, rc_badge=False):
     """Build "proj · chat title" for a session, or just "proj" if untitled.
 
-    With rc_badge, a session linked to Remote Control (hook.py sets rc) gets
+    With rc_badge, a session linked to Remote Control (rc_session_ids sets rc) gets
     🌐 right after the project name: "cc serjou 🌐 · title".
     """
     proj = "%s %s" % (tool_tag(s.get("tool")), s.get("project") or "?")
@@ -380,6 +414,9 @@ class AdhdMenuApp(rumps.App):
         self.title = ICON
         try:
             sessions = load_sessions()
+            rc_ids = rc_session_ids()
+            for s in sessions:
+                s["rc"] = s.get("session_id") in rc_ids
             self._maybe_notify(sessions)
             self._maybe_resume(sessions)
             counts = {"waiting": 0, "limit": 0, "working": 0, "idle": 0}
