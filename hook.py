@@ -69,8 +69,9 @@ def detect_terminal(cwd):
     }
 
 
-def read_title(transcript_path, fallback=""):
-    """The conversation's current Claude-generated title, or `fallback`.
+def read_tail(transcript_path, fallback=""):
+    """(title, rc): the chat's current Claude-generated title (or `fallback`)
+    and whether the session is linked to Remote Control.
 
     Claude writes an `ai-title` line into the transcript each time it refreshes
     the chat's title; the newest one is the live title. We scan only the tail of
@@ -78,9 +79,12 @@ def read_title(transcript_path, fallback=""):
     the end) to stay cheap on every hook fire, and return `fallback` when the
     path is missing or the tail holds no title — so a long run of tool calls
     after the last title keeps showing the previous one instead of going blank.
+
+    rc is True when the tail holds a `bridge-session` line: Claude Code writes
+    one while the session is linked to Remote Control (claude.ai / phone app).
     """
     if not transcript_path or not os.path.isfile(transcript_path):
-        return fallback
+        return fallback, False
     try:
         with open(transcript_path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -88,8 +92,9 @@ def read_title(transcript_path, fallback=""):
             f.seek(max(0, size - 65536))  # last 64 KiB is plenty for a recent title
             tail = f.read().decode("utf-8", "replace")
     except Exception:
-        return fallback
+        return fallback, False
     title = fallback
+    rc = '"type":"bridge-session"' in tail
     for line in tail.splitlines():
         # We may have seeked into the middle of a line; a partial first line just
         # fails to parse and is skipped. Cheap pre-filter before the json.loads.
@@ -101,7 +106,7 @@ def read_title(transcript_path, fallback=""):
             continue
         if obj.get("type") == "ai-title" and obj.get("aiTitle"):
             title = obj["aiTitle"]
-    return title
+    return title, rc
 
 
 def classify(data):
@@ -188,6 +193,7 @@ def main():
         term["root"] = detect_root(cwd)  # backfill for pre-existing sessions
 
     root = term.get("root") or cwd
+    title, rc = read_tail(data.get("transcript_path", ""), prev.get("title", ""))
     record = {
         "session_id": sid,
         "cwd": cwd,
@@ -195,7 +201,10 @@ def main():
         # The chat's Claude-generated title, so the dashboard and menu bar can
         # show WHAT a session is about, not just which folder it's in. Falls back
         # to the previous title when this event's transcript tail has none.
-        "title": read_title(data.get("transcript_path", ""), prev.get("title", "")),
+        "title": title,
+        # Remote Control link (menu bar shows 🌐). Sticky: once seen, kept even
+        # when a later tail no longer holds the bridge-session line.
+        "rc": bool(rc or prev.get("rc")),
         "state": state,
         "detail": detail,
         "event": event,

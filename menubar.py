@@ -113,6 +113,9 @@ def _osa_escape(s):
     return str(s).replace("\\", "\\\\").replace('"', '\\"')
 
 
+RC_BADGE = "🌐"
+
+
 def _clip(s, n):
     """Trim `s` to at most `n` chars, ending in an ellipsis when shortened."""
     s = str(s)
@@ -511,6 +514,9 @@ class AdhdMenuApp(rumps.App):
                 # Tag the folder with the agent (cc/cx) and, when known, the chat
                 # title (proj · title) so rows say what each session is about.
                 name = _session_label(s)
+                # 🌐 marks a session linked to Remote Control (hook.py sets rc).
+                if s.get("rc"):
+                    name = RC_BADGE + " " + name
                 title = "%s  %s — %s (%s)" % (dot, name, detail, age)
                 item = rumps.MenuItem(title, callback=self._make_focus(s))
                 items.append(item)
