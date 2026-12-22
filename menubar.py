@@ -468,6 +468,8 @@ class AdhdMenuApp(rumps.App):
         # Per-session limit bookkeeping for auto-resume: sid -> {last_try, tries}.
         # Present only while a session is in the 'limit' state.
         self.limited = {}
+        # Menu items rumps still holds from the last build; see _drop_old_items().
+        self.old_items = []
         self.timer = rumps.Timer(self.refresh, REFRESH)
         self.timer.start()
         self.refresh(None)
@@ -505,12 +507,27 @@ class AdhdMenuApp(rumps.App):
             # icons). The per-session chat title still shows in the dropdown rows
             # (proj · title) and the dashboard, where horizontal space is free.
             self.title = badge
+            self._drop_old_items()
             self.menu.clear()
             self.menu.update(self._build_menu(sessions, counts))
         except Exception:
             # Never let a transient failure kill the timer or blank the icon; the
             # floor set above stands and the next tick retries from scratch.
             pass
+
+    def _drop_old_items(self):
+        """Make rumps forget the menu items of the build before the current one.
+
+        rumps keeps every MenuItem ever given a callback in a class-level dict and
+        never removes one, not even in menu.clear(). With a rebuild every second
+        this process reached 21 GB in 5.8 days (2026-12-22). The current build's
+        items stay until the next refresh, so a click already on its way still
+        finds its callback.
+        """
+        registry = rumps.rumps.NSApp._ns_to_py_and_callback
+        for item in self.old_items:
+            registry.pop(item, None)
+        self.old_items = list(registry)
 
     def _maybe_notify(self, sessions):
         """Fire on state changes, and re-ping prompts you haven't dealt with.
