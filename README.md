@@ -64,7 +64,7 @@ Don't want a whole terminal pane? `adhd-menu` puts a status-bar icon up top with
 a badge counting the sessions **WAITING** on a permission prompt — the ones that
 literally need your click. `◧ 2` means two sessions are blocked. Next to the
 badge it shows the **chat title** of the session that needs you most (Claude's
-own conversation title, or a Codex session's latest prompt), so you can see
+conversation title — a custom one if set, else the generated one — or a Codex session's latest prompt), so you can see
 *what's* waiting without opening the menu — and each dropdown row pairs the
 project folder with its chat title (`proj · title`), tagged `cc` / `cx` for the
 agent.
